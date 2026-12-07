@@ -20,7 +20,7 @@ if (error || !N) {
 function iniciar() {
   const ehPet = N.segmento === 'petshop';
   box.innerHTML = `
-    <div class="pub-topo"><div class="avatar" style="background:${esc(N.cor)}">${esc(iniciais(N.nome))}</div>
+    <div class="pub-topo">${N.logo ? `<div class="avatar com-logo"><img src="${esc(N.logo)}" alt="${esc(N.nome)}"></div>` : `<div class="avatar" style="background:${esc(N.cor)}">${esc(iniciais(N.nome))}</div>`}
       <h1>${esc(N.nome)}</h1><p class="suave" style="margin:0">${esc(N.endereco || '')}</p></div>
     ${N.fidelidade ? `<p class="fid-pub">🎁 <b>Cartão fidelidade:</b> a cada ${esc(N.fidelidade.meta)} atendimentos você ganha <b>${esc(N.fidelidade.premio)}</b>.</p>` : ''}
     <div class="card pub-passo"><h3><span class="n">1</span> Escolha o serviço</h3><div class="opcoes" id="o-serv">${N.servicos.map((s) => `

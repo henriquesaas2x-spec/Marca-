@@ -102,6 +102,12 @@ export async function telaConfig() {
         <div class="linha"><div><label>WhatsApp</label><input name="telefone" value="${esc(telBR(n.telefone || ''))}"></div>
           <div><label>E-mail</label><input name="email" type="email" value="${esc(n.email || '')}"></div></div>
         <label>Endereço</label><input name="endereco" value="${esc(n.endereco || '')}" placeholder="Rua, número, bairro, cidade">
+        <label>Logo do estabelecimento</label>
+        <div class="logo-edit"><div class="logo-prev" id="logo-prev">${n.logo ? `<img src="${esc(n.logo)}" alt="">` : 'sem logo'}</div>
+          <div><input type="file" id="logo-arq" accept="image/*" class="oculto">
+            <button type="button" class="btn sec peq" id="logo-btn">📷 ${n.logo ? 'Trocar logo' : 'Enviar logo'}</button>
+            ${n.logo ? '<button type="button" class="btn contorno peq" id="logo-tirar">Remover</button>' : ''}
+            <p class="ajuda" style="margin:6px 0 0">Aparece na sua página de agendamento e no menu. Foto quadrada fica melhor.</p></div></div>
         <label>Cor da sua página de agendamento</label>
         <div class="dias-semana">${CORES.map((c) => `<label><input type="radio" name="cor" value="${c}" ${n.cor === c ? 'checked' : ''}><span class="cor-amostra" style="background:${c}"></span></label>`).join('')}</div>
         <button class="btn mt" type="submit">Salvar dados</button>
@@ -171,6 +177,23 @@ export async function telaConfig() {
     if (error) return toast(erroAmigavel(error), 'erro');
     toast('Dados salvos.'); window.marcaiRecarregar();
   };
+  $('#logo-btn').onclick = () => { if (podeEditar()) $('#logo-arq').click(); };
+  $('#logo-arq').onchange = async (e) => {
+    const arq = e.target.files[0];
+    if (!arq) return;
+    try {
+      const logo = await reduzirImagem(arq, 320);
+      const { error } = await sb.from('negocios').update({ logo }).eq('id', n.id);
+      if (error) throw error;
+      toast('Logo salva! 🎉'); window.marcaiRecarregar();
+    } catch (err) { toast(err.message === 'IMG' ? 'Não consegui abrir essa imagem. Tente uma foto JPG ou PNG.' : erroAmigavel(err), 'erro'); }
+  };
+  $('#logo-tirar')?.addEventListener('click', async () => {
+    if (!podeEditar() || !(await confirmar('Remover a logo?', 'Remover'))) return;
+    const { error } = await sb.from('negocios').update({ logo: null }).eq('id', n.id);
+    if (error) return toast(erroAmigavel(error), 'erro');
+    toast('Logo removida.'); window.marcaiRecarregar();
+  });
   $('#f-hor').onsubmit = async (e) => {
     e.preventDefault();
     if (!podeEditar()) return;
@@ -204,4 +227,23 @@ export async function telaConfig() {
     baixarCSV('financeiro.csv', [['Data', 'Tipo', 'Descrição', 'Categoria', 'Valor', 'Pago'], ...(l.data || []).map((x) => [x.data, x.tipo, x.descricao, x.categoria, String(x.valor).replace('.', ','), x.pago ? 'sim' : 'não'])]);
     toast('3 planilhas baixadas.');
   };
+}
+
+// Reduz a foto no próprio celular (máx. 320 px, recorte quadrado) para ficar leve
+function reduzirImagem(arq, lado) {
+  return new Promise((ok, falha) => {
+    const url = URL.createObjectURL(arq);
+    const img = new Image();
+    img.onload = () => {
+      const m = Math.min(img.width, img.height);
+      const cv = document.createElement('canvas'); cv.width = cv.height = Math.min(lado, m);
+      cv.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      let d = cv.toDataURL('image/webp', 0.85);
+      if (!d.startsWith('data:image/webp')) d = cv.toDataURL('image/png');
+      ok(d);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); falha(new Error('IMG')); };
+    img.src = url;
+  });
 }

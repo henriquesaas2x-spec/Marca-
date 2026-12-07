@@ -245,6 +245,10 @@ alter table public.clientes add column if not exists bloqueado boolean not null 
 alter table public.clientes add column if not exists bloqueio_motivo text;
 alter table public.clientes add column if not exists fidel_usados int not null default 0;     -- selos já trocados por prêmio
 alter table public.clientes add column if not exists fidel_resgates int not null default 0;   -- quantos prêmios já recebeu
+alter table public.negocios add column if not exists logo text;   -- imagem pequena (já reduzida no app)
+do $$ begin
+  alter table public.negocios add constraint logo_tamanho check (logo is null or (length(logo) < 400000 and logo like 'data:image/%'));
+exception when duplicate_object then null; end $$;
 alter table public.negocios add column if not exists fidelidade jsonb not null
   default '{"ativo": false, "meta": 10, "premio": "1 atendimento grátis"}'::jsonb;
 
@@ -256,7 +260,7 @@ grant select on public.negocios, public.faturas, public.admins to authenticated;
 grant all on all tables in schema public to service_role;
 
 -- O dono só pode alterar estes campos do próprio negócio (status, plano e datas só pelo sistema)
-grant update (nome, telefone, email, endereco, cor, horario, mensagens, agendamento_online, cpf_cnpj, fidelidade)
+grant update (nome, telefone, email, endereco, cor, horario, mensagens, agendamento_online, cpf_cnpj, fidelidade, logo)
   on public.negocios to authenticated;
 drop policy if exists neg_alterar on public.negocios;
 create policy neg_alterar on public.negocios for update using (dono_id = auth.uid()) with check (dono_id = auth.uid());
@@ -394,7 +398,7 @@ language sql stable security definer set search_path = public as $$
   select case when n.id is null then null
     when not public.liberado(n) or not n.agendamento_online then jsonb_build_object('indisponivel', true, 'nome', n.nome)
     else jsonb_build_object(
-      'nome', n.nome, 'segmento', n.segmento, 'cor', n.cor, 'telefone', n.telefone, 'endereco', n.endereco,
+      'nome', n.nome, 'segmento', n.segmento, 'cor', n.cor, 'logo', n.logo, 'telefone', n.telefone, 'endereco', n.endereco,
       'horario', n.horario,
       'fidelidade', case when coalesce((n.fidelidade->>'ativo')::boolean, false)
                     then jsonb_build_object('meta', n.fidelidade->'meta', 'premio', n.fidelidade->>'premio') end,

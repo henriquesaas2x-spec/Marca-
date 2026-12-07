@@ -49,7 +49,7 @@ try {
   throw e;
 }
 
-$('#negocio-nome').textContent = S.neg.nome;
+mostrarNome();
 $('#menu').innerHTML = MENU.map(([k, t]) =>
   `<a href="#${k}" data-k="${k}">${svg(k)}${t}</a>`).join('');
 $('#barra-movel').innerHTML = MOVEL.map(([k, t]) => `<a href="#${k}" data-k="${k}">${svg(k)}${t}</a>`).join('');
@@ -97,7 +97,10 @@ async function navegar() {
   try { await fn(); } catch (e) { console.error(e); tela().innerHTML = `<div class="card vazio">${esc(erroAmigavel(e))}</div>`; }
 }
 window.addEventListener('hashchange', navegar);
-window.marcaiRecarregar = async () => { await carregarNegocio(); await carregarApoio(); $('#negocio-nome').textContent = S.neg.nome; navegar(); };
+function mostrarNome() {
+  $('#negocio-nome').innerHTML = `${S.neg.logo ? `<img src="${esc(S.neg.logo)}" alt="">` : ''}<span>${esc(S.neg.nome)}</span>`;
+}
+window.marcaiRecarregar = async () => { await carregarNegocio(); await carregarApoio(); mostrarNome(); navegar(); };
 navegar();
 if (new URLSearchParams(location.search).has('bemvindo')) {
   toast(`Bem-vindo ao Marcaí! Seus 7 dias grátis começaram. 🎉`);
