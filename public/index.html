@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Marcaí — Entrar</title>
+<meta name="theme-color" content="#0f9d8a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<script src="/js/config.js"></script>
+</head>
+<body>
+<main class="auth-tela">
+  <div class="auth-card">
+    <a class="logo" id="logo" href="#"></a>
+    <p class="sub" id="sub">Agenda, clientes e financeiro do seu negócio em um só lugar.</p>
+
+    <div class="abas" role="tablist">
+      <button type="button" class="ativa" data-aba="entrar">Entrar</button>
+      <button type="button" data-aba="criar">Criar conta grátis</button>
+    </div>
+
+    <form id="f-entrar" novalidate>
+      <label for="e-email">E-mail</label>
+      <input id="e-email" name="email" type="email" autocomplete="email" required>
+      <label for="e-senha">Senha</label>
+      <input id="e-senha" name="senha" type="password" autocomplete="current-password" required minlength="6">
+      <button class="btn bloco mt" type="submit">Entrar</button>
+      <p class="centro peq mt"><a href="#" id="esqueci">Esqueci minha senha</a></p>
+    </form>
+
+    <form id="f-criar" class="oculto" novalidate>
+      <label>Qual é o seu negócio?</label>
+      <div class="segmentos" id="segmentos"></div>
+      <label for="c-negocio">Nome do negócio</label>
+      <input id="c-negocio" name="negocio" required placeholder="Ex.: Studio Bela Vista">
+      <div class="linha">
+        <div><label for="c-nome">Seu nome</label><input id="c-nome" name="nome" required autocomplete="name"></div>
+        <div><label for="c-tel">WhatsApp</label><input id="c-tel" name="telefone" required inputmode="tel" placeholder="(00) 00000-0000"></div>
+      </div>
+      <label for="c-email">E-mail</label>
+      <input id="c-email" name="email" type="email" required autocomplete="email">
+      <label for="c-senha">Crie uma senha</label>
+      <input id="c-senha" name="senha" type="password" required minlength="6" autocomplete="new-password" placeholder="mínimo 6 caracteres">
+      <input type="hidden" name="plano" id="c-plano" value="essencial">
+      <p class="selo-teste">🎁 7 dias grátis, sem cartão. Depois, a partir de R$ 39,90/mês.</p>
+      <label class="check peq"><input type="checkbox" required id="c-termos"> Li e aceito os <a href="/termos.html" target="_blank">termos de uso</a>.</label>
+      <button class="btn bloco" type="submit">Criar minha conta</button>
+    </form>
+
+    <form id="f-nova-senha" class="oculto" novalidate>
+      <h2>Criar nova senha</h2>
+      <label for="n-senha">Nova senha</label>
+      <input id="n-senha" name="senha" type="password" required minlength="6" autocomplete="new-password">
+      <button class="btn bloco mt" type="submit">Salvar nova senha</button>
+    </form>
+
+    <p class="msg" id="msg" role="status"></p>
+  </div>
+</main>
+<script type="module" src="/js/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/icons/icon.svg"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="/css/doc.css"><title>Marcaí — Tutorial: lembretes automáticos no WhatsApp</title></head><body>
+<div class="topo"><a href="/app.html#whatsapp">marca<b>í</b></a></div><main>
+<h1>Lembretes automáticos no WhatsApp</h1>
+<p class="suave">Passo a passo para ligar a API oficial do WhatsApp (Meta). Leva uns 20 minutos e é feito uma vez só.</p>
+
+<div class="ok"><b>Por que a API oficial?</b> Ela é a forma autorizada pelo WhatsApp de enviar mensagens automáticas. Não tem risco de bloqueio do número, como acontece com programas não oficiais que "imitam" o WhatsApp Web.</div>
+
+<div class="card"><h2 style="margin-top:0">Antes de começar</h2><ul>
+<li>Um <b>número de telefone</b> que <b>não</b> esteja em uso no aplicativo WhatsApp comum (pode ser um chip novo ou um fixo). Se quiser usar o número atual, será preciso apagar a conta dele do app WhatsApp primeiro.</li>
+<li>Uma conta no Facebook.</li>
+<li>Um cartão de crédito para pagar as mensagens à Meta. Lembretes são da categoria <b>Utilidade</b> e custam alguns centavos cada (na faixa de R$ 0,03 a R$ 0,05 por mensagem, segundo a tabela da Meta; confira o valor atual no painel).</li>
+<li>O plano <b>Profissional</b> do Marcaí.</li>
+</ul></div>
+
+<div class="card passo"><div class="num">1</div><div><h2 style="margin-top:0">Crie o Portfólio Empresarial</h2>
+<p>Entre em <a href="https://business.facebook.com" target="_blank">business.facebook.com</a> e crie um portfólio empresarial com o nome do seu negócio (se já tiver um, use o mesmo).</p></div></div>
+
+<div class="card passo"><div class="num">2</div><div><h2 style="margin-top:0">Crie um app no Meta for Developers</h2><ol>
+<li>Acesse <a href="https://developers.facebook.com/apps" target="_blank">developers.facebook.com/apps</a> e clique em <b>Criar app</b>.</li>
+<li>Escolha o caso de uso <b>"Conectar-se com clientes pelo WhatsApp"</b> (ou tipo <b>Empresa</b>).</li>
+<li>Dê um nome (ex.: "Lembretes Studio Bela") e selecione o seu portfólio empresarial.</li>
+<li>No painel do app, abra <b>WhatsApp → Configuração da API</b> (API Setup).</li>
+</ol></div></div>
+
+<div class="card passo"><div class="num">3</div><div><h2 style="margin-top:0">Adicione o seu número</h2><ol>
+<li>Em <b>Configuração da API</b>, clique em <b>Adicionar número de telefone</b>.</li>
+<li>Preencha o nome de exibição (o nome do negócio que os clientes verão), categoria e o número.</li>
+<li>Confirme com o código que chega por SMS ou ligação.</li>
+<li>Depois de adicionado, copie o <b>Identificação do número de telefone</b> (Phone number ID). É um número comprido, tipo <code>123456789012345</code>.</li>
+</ol>
+<p class="aviso">Não confunda com o "ID da conta do WhatsApp Business". O Marcaí precisa do <b>ID do número de telefone</b>.</p></div></div>
+
+<div class="card passo"><div class="num">4</div><div><h2 style="margin-top:0">Adicione a forma de pagamento</h2>
+<p>Em <a href="https://business.facebook.com/billing_hub" target="_blank">Cobrança</a> do Gerenciador do WhatsApp, cadastre um cartão. Sem isso, as mensagens não são enviadas.</p></div></div>
+
+<div class="card passo"><div class="num">5</div><div><h2 style="margin-top:0">Crie o modelo de mensagem</h2>
+<p>O WhatsApp só deixa a empresa iniciar uma conversa usando <b>modelos aprovados</b>. Abra o <a href="https://business.facebook.com/wa/manage/message-templates/" target="_blank">Gerenciador do WhatsApp → Modelos de mensagem</a> e clique em <b>Criar modelo</b>:</p>
+<ul>
+<li>Categoria: <b>Utilidade</b></li>
+<li>Nome: <code>lembrete_agendamento</code> (exatamente assim, minúsculo e com sublinhado)</li>
+<li>Idioma: <b>Português (BR)</b></li>
+<li>Corpo (copie e cole):</li>
+</ul>
+<pre>Olá, {{1}}! Lembrete do seu horário no {{2}}: dia {{3}} às {{4}} ({{5}}). Se precisar remarcar, responda esta mensagem.</pre>
+<p>Se o painel pedir exemplos para as variáveis, use: {{1}} Maria, {{2}} Studio Bela Vista, {{3}} 10/12, {{4}} 14:00, {{5}} Corte feminino.</p>
+<p>Envie para análise. A aprovação costuma sair em minutos ou algumas horas.</p></div></div>
+
+<div class="card passo"><div class="num">6</div><div><h2 style="margin-top:0">Gere o token permanente</h2>
+<p>O token que aparece na tela de configuração da API vence em 24 horas. Para o Marcaí funcionar sempre, gere um <b>token permanente</b>:</p><ol>
+<li>Em <a href="https://business.facebook.com/settings/system-users" target="_blank">Configurações do negócio → Usuários do sistema</a>, clique em <b>Adicionar</b>, dê um nome (ex.: "marcai") e escolha a função <b>Administrador</b>.</li>
+<li>Clique em <b>Atribuir ativos</b>: selecione o seu <b>app</b> (controle total) e a sua <b>conta do WhatsApp</b> (controle total).</li>
+<li>Clique em <b>Gerar novo token</b>, escolha o app, validade <b>Nunca</b>, e marque as permissões <code>whatsapp_business_messaging</code> e <code>whatsapp_business_management</code>.</li>
+<li>Copie o token (começa com <code>EAA...</code>). Ele só aparece uma vez; guarde em lugar seguro e <b>não compartilhe</b>.</li>
+</ol></div></div>
+
+<div class="card passo"><div class="num">7</div><div><h2 style="margin-top:0">Ligue no Marcaí</h2><ol>
+<li>No Marcaí, vá em <b>WhatsApp → Envio automático</b>.</li>
+<li>Cole o <b>ID do número de telefone</b> e o <b>token</b>.</li>
+<li>Confira o nome do modelo (<code>lembrete_agendamento</code>) e escolha com quantas horas de antecedência enviar.</li>
+<li>Marque <b>Ligar lembretes automáticos</b> e clique em <b>Salvar</b>.</li>
+<li>Em <b>Testar envio</b>, coloque o seu WhatsApp e clique em <b>Enviar mensagem de teste</b>. Chegou? Pronto!</li>
+</ol></div></div>
+
+<h2>Deu erro?</h2><ul>
+<li><b>Template não encontrado</b>: o modelo ainda não foi aprovado, ou o nome/idioma está diferente. Confira se é <code>lembrete_agendamento</code> em Português (BR).</li>
+<li><b>Token inválido ou expirado</b>: você usou o token temporário. Gere o permanente (passo 6).</li>
+<li><b>Pagamento</b>: falta cadastrar o cartão no passo 4.</li>
+<li><b>Número do cliente</b>: cadastre os clientes com DDD. O Marcaí adiciona o 55 do Brasil sozinho.</li>
+</ul>
+<p>O último erro aparece na tela de envio automático. Ainda com dúvida? Fale com o <a href="https://wa.me/5547996302864">suporte</a>.</p>
+</main></body></html>
