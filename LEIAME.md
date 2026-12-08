@@ -9,10 +9,10 @@ Este guia coloca tudo no ar em mais ou menos 1 hora. Faça na ordem.
 |---|---|
 | `supabase/schema.sql` | Banco de dados completo (tabelas, segurança, regras de bloqueio e exclusão) |
 | `public/` | O app (o que o cliente usa), a página pública de agendamento, o painel admin, termos e tutorial do WhatsApp |
-| `src/worker.js` | O "servidor": cria a cobrança no Asaas, recebe a confirmação de pagamento, envia os lembretes do WhatsApp e roda a rotina diária de bloqueio/exclusão |
+| `src/worker.js` | O "servidor": gera o pagamento no Mercado Pago, recebe a confirmação de pagamento, envia os lembretes do WhatsApp e roda a rotina diária de bloqueio/exclusão |
 | `wrangler.jsonc` | Configuração do Cloudflare |
 
-Custos para começar: **zero** (Supabase grátis, Cloudflare grátis, Asaas só cobra taxa quando você recebe).
+Custos para começar: **zero** (Supabase grátis, Cloudflare grátis, Mercado Pago só cobra taxa quando você recebe).
 
 ---
 
@@ -57,9 +57,8 @@ No Worker, vá em **Settings → Variables and Secrets → Add** e crie (tipo **
 |---|---|
 | `SUPABASE_URL` | a Project URL do passo 1 |
 | `SUPABASE_SERVICE_KEY` | a service_role / secret key do passo 1 |
-| `ASAAS_API_KEY` | sua chave de API do Asaas (passo 4) |
-| `ASAAS_WEBHOOK_TOKEN` | uma senha que você inventa, ex.: `marcai-9f8e7d6c5b` (mín. 32 caracteres é o ideal) |
-| `ASAAS_AMBIENTE` | `sandbox` para testar; depois troque para `producao` |
+| `MP_ACCESS_TOKEN` | o **Access Token** do Mercado Pago (passo 4). Para testar use o de teste (começa com `TEST-`); depois troque pelo de produção (`APP_USR-...`) |
+| `MP_WEBHOOK_SECRET` | a **assinatura secreta** dos Webhooks do Mercado Pago (passo 4) |
 
 Teste: abra `https://SEU-WORKER/api/status`. Deve aparecer `{"ok":true,...,"supabase":true}`.
 
@@ -70,17 +69,22 @@ Em **Authentication → URL Configuration**:
 
 (Isso faz o link de "esqueci minha senha" voltar para o app.)
 
-## Passo 4 — Pagamentos (Asaas)
+## Passo 4 — Pagamentos (Mercado Pago)
 
-1. **Teste primeiro no sandbox**: crie uma conta em [sandbox.asaas.com](https://sandbox.asaas.com). Em **Integrações → Chaves de API**, gere a chave e coloque em `ASAAS_API_KEY` (com `ASAAS_AMBIENTE = sandbox`).
-2. Em **Integrações → Webhooks → Adicionar**:
-   - URL: `https://marcai.SEU-USUARIO.workers.dev/api/asaas/webhook`
-   - Token de autenticação: o MESMO valor de `ASAAS_WEBHOOK_TOKEN`
-   - Versão da API: v3 · Fila de sincronização: ativada
-   - Eventos: marque os de **Cobranças** (`PAYMENT_CREATED`, `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`, `PAYMENT_OVERDUE`) e de **Assinaturas** (`SUBSCRIPTION_DELETED`)
-3. Faça um teste completo (Passo 6). Funcionou? Repita o item 1 e 2 na sua conta **real** do Asaas ([asaas.com](https://www.asaas.com)), troque `ASAAS_API_KEY` pela chave de produção e `ASAAS_AMBIENTE` para `producao`.
+O assinante escolhe entre duas formas na tela **Assinatura**:
+- **Pix, boleto ou cartão**: paga um período por vez. No anual, o cartão pode ser parcelado em até 12x. O app mostra um aviso 5 dias antes de vencer.
+- **Cartão com renovação automática**: o Mercado Pago cobra sozinho todo mês (ou todo ano). O assinante pode cancelar a renovação pelo próprio app.
 
-Taxas do Asaas (confira no seu painel): Pix e boleto cerca de R$ 1,99 por cobrança; cartão cerca de 2,99% + R$ 0,49.
+1. Entre em [mercadopago.com.br/developers](https://www.mercadopago.com.br/developers) com a sua conta Mercado Pago → **Suas integrações → Criar aplicação**. Nome: `Marcaí`. Tipo: pagamentos online / assinaturas.
+2. Na aplicação, abra **Credenciais de teste** e copie o **Access Token** (começa com `TEST-`). Coloque em `MP_ACCESS_TOKEN` no Cloudflare.
+3. Na aplicação, abra **Webhooks → Configurar notificações**:
+   - URL (modo de teste e modo produção): `https://marcai.SEU-USUARIO.workers.dev/api/mp/webhook`
+   - Eventos: marque **Pagamentos** e **Planos e assinaturas** (assinaturas e pagamentos recorrentes)
+   - Salve, clique para revelar a **assinatura secreta** e coloque em `MP_WEBHOOK_SECRET` no Cloudflare.
+4. Faça o teste completo (Passo 6).
+5. Funcionou? Em **Credenciais de produção**, ative as credenciais (o Mercado Pago pede alguns dados do negócio), copie o Access Token de produção (`APP_USR-...`) e troque o `MP_ACCESS_TOKEN`. Confira se a URL do webhook está salva também no **modo produção**.
+
+Taxas: veja as taxas atuais no seu painel do Mercado Pago (variam conforme o prazo de recebimento que você escolher).
 
 ## Passo 5 — Virar administrador
 
@@ -100,8 +104,9 @@ on conflict do nothing;
 1. Crie uma conta nova (aba anônima) → já entra no app com 7 dias de teste.
 2. Cadastre um serviço, um profissional, faça um agendamento, marque como pago → aparece no Financeiro.
 3. Abra o link de agendamento (`/a/nome-do-negocio`) no celular e marque um horário como se fosse cliente.
-4. Vá em **Assinatura**, coloque um CPF de teste (no sandbox qualquer CPF válido serve, ex.: `24971563792`), clique em assinar. Abre a fatura do Asaas.
-5. No painel do sandbox do Asaas, abra a cobrança e use **"Confirmar pagamento"** (ou pague o Pix de teste). Em segundos a conta muda para **Ativo** e a validade avança 1 mês (ou 1 ano no plano anual).
+4. Vá em **Assinatura**, escolha **Pix, boleto ou cartão** e clique em pagar. Abre o checkout do Mercado Pago.
+5. Pague com um **cartão de teste** (a lista fica em Suas integrações → Contas e cartões de teste) usando o nome do titular **APRO**, que simula pagamento aprovado. O ideal é pagar logado com uma **conta de comprador de teste** (crie em Contas de teste), não com a sua conta real. Em segundos a conta no Marcaí muda para **Ativo** e a validade avança 1 mês (ou 1 ano no plano anual).
+6. Repita com **Cartão com renovação automática**, informando o e-mail da conta de comprador de teste.
 
 ## Como funciona o ciclo automático
 
@@ -128,11 +133,21 @@ Cada cliente seu (plano Profissional) liga o envio automático com o número e a
 
 Os planos Essencial e Profissional também têm os lembretes "com 1 toque" (abre o WhatsApp com a mensagem pronta), que não custam nada.
 
+## Site de vendas e Pixel do Meta
+
+- O site de vendas é o arquivo `index.html` do pacote **Marcai-site-vendas.zip** (entregue à parte). Antes de subir, abra o arquivo e troque a linha `var APP = 'https://marcai.SEU-USUARIO.workers.dev';` pelo endereço real do seu app.
+- Os botões "Testar grátis" levam direto para a tela de cadastro do app, já com o plano e o ciclo (mensal/anual) escolhidos, e repassam os parâmetros do anúncio (utm, fbclid).
+- Pixel `1451966573237613`, eventos:
+  - **Site**: `PageView`, `ViewContent` (chegou nos preços), `Lead` (clicou em testar grátis)
+  - **App**: `CompleteRegistration` e `StartTrial` (criou a conta), `InitiateCheckout` (abriu a fatura para assinar)
+- Para campanhas, otimize para **CompleteRegistration** (quem realmente começou o teste). No começo, se tiver poucos cadastros, use **Lead**.
+- O Pixel do app fica em `public/js/config.js` (`META_PIXEL`). Deixe vazio para desligar.
+
 ## Domínio
 
 - O **app** fica no endereço do Cloudflare (`marcai.SEU-USUARIO.workers.dev`).
 - O **site de vendas** fica em `marcai.segrededodivino.com` (subdomínio na sua hospedagem), com os botões apontando para o app.
-- Se no futuro quiser o app em `app.segrededodivino.com`, é preciso mover o DNS do domínio para o Cloudflare (grátis) e adicionar um **Custom Domain** no Worker. Depois disso, atualize a Site URL no Supabase e a URL do webhook no Asaas.
+- Se no futuro quiser o app em `app.segrededodivino.com`, é preciso mover o DNS do domínio para o Cloudflare (grátis) e adicionar um **Custom Domain** no Worker. Depois disso, atualize a Site URL no Supabase e a URL do webhook no Mercado Pago.
 
 ## Planos e preços
 
@@ -149,7 +164,8 @@ O `schema.sql` pode ser rodado de novo a qualquer momento sem apagar dados: ele 
 ## Problemas comuns
 
 - **"App não configurado"** → falta preencher `public/js/config.js`.
-- **Assinar dá erro** → confira `ASAAS_API_KEY` e `ASAAS_AMBIENTE` (chave de sandbox só funciona com `sandbox`).
-- **Pagou e não liberou** → no Asaas, veja **Webhooks → Logs**. Se aparecer erro 401, o token do webhook está diferente de `ASAAS_WEBHOOK_TOKEN`. Enquanto isso, libere manualmente no painel admin (+30 dias).
+- **Pagar dá erro "Pagamento ainda não configurado"** → falta o `MP_ACCESS_TOKEN` no Cloudflare.
+- **Renovação automática dá erro de e-mail** → o assinante precisa usar o e-mail da conta Mercado Pago com que vai pagar. Se não tiver conta, use "Pix, boleto ou cartão".
+- **Pagou e não liberou** → no painel do Mercado Pago, abra **Webhooks** e veja o histórico de notificações. Erro 401 = `MP_WEBHOOK_SECRET` diferente da assinatura secreta do painel. Enquanto isso, libere manualmente no painel admin (+30 dias).
 - **Ver erros do servidor** → Cloudflare → seu Worker → **Logs / Observability**.
 - **Atualizei e o celular mostra a versão antiga** → mude `VERSAO` em `public/sw.js` (ex.: `marcai-v2`) a cada atualização.

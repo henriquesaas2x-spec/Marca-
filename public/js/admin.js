@@ -58,7 +58,7 @@ function desenhar() {
 async function editar(n) {
   const r = await modal(n.nome, `
     <p class="suave" style="margin-top:10px">${esc(n.email || '')} · ${esc(telBR(n.telefone) || 'sem telefone')}<br>
-      Link: <a href="/a/${esc(n.slug)}" target="_blank">/a/${esc(n.slug)}</a>${n.asaas_assinatura ? ` · Asaas: ${esc(n.asaas_assinatura)}` : ''}</p>
+      Link: <a href="/a/${esc(n.slug)}" target="_blank">/a/${esc(n.slug)}</a>${n.pg_assinatura ? ` · Mercado Pago: ${esc(n.pg_assinatura)}` : ''}</p>
     <div class="acoes">${n.telefone ? `<a class="btn zap peq" target="_blank" href="${linkWhats(n.telefone, `Olá! Aqui é do Marcaí. `)}">WhatsApp</a>` : ''}
       <button type="button" class="btn sec peq" data-d="7">+7 dias</button><button type="button" class="btn sec peq" data-d="30">+30 dias</button><button type="button" class="btn sec peq" data-d="365">+1 ano</button></div>
     <div class="linha"><div><label>Plano</label><select name="plano"><option value="essencial" ${n.plano === 'essencial' ? 'selected' : ''}>Essencial</option><option value="profissional" ${n.plano === 'profissional' ? 'selected' : ''}>Profissional</option></select></div>

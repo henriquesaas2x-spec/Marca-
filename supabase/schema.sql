@@ -140,7 +140,7 @@ create table if not exists public.whatsapp_config (
   atualizado_em   timestamptz not null default now()
 );
 
--- Faturas da assinatura (preenchidas pelo Asaas via webhook)
+-- Faturas da assinatura (preenchidas pelo servidor quando o Mercado Pago avisa)
 create table if not exists public.faturas (
   id              uuid primary key default gen_random_uuid(),
   negocio_id      uuid references public.negocios(id) on delete cascade,
@@ -497,29 +497,48 @@ end $$;
 revoke all on function public.rotina_diaria() from public, anon, authenticated;
 grant execute on function public.rotina_diaria() to service_role;
 
--- Pagamento confirmado (chamado pelo servidor quando o Asaas avisa)
-create or replace function public.registrar_pagamento(p_assinatura text, p_asaas_id text, p_valor numeric,
-  p_vencimento date, p_link text) returns uuid
+-- Pagamentos pelo Mercado Pago -----------------------------------------
+alter table public.negocios add column if not exists pg_assinatura text;  -- id da assinatura automática (preapproval)
+alter table public.negocios add column if not exists pg_forma text;       -- 'auto' (cartão recorrente) ou 'avulso' (Pix/boleto/cartão a cada período)
+alter table public.faturas add column if not exists pg_id text;           -- id do pagamento no Mercado Pago
+alter table public.faturas add column if not exists plano text;
+alter table public.faturas add column if not exists ciclo text;
+create unique index if not exists faturas_pg_id_key on public.faturas (pg_id);
+drop function if exists public.registrar_pagamento(text,text,numeric,date,text);
+
+-- Pagamento aprovado (chamado pelo servidor depois de conferir o pagamento direto na API do Mercado Pago).
+-- É idempotente: o mesmo pagamento avisado duas vezes não estende a validade duas vezes.
+create or replace function public.registrar_pagamento_mp(p_negocio uuid, p_pg_id text, p_valor numeric,
+  p_plano text, p_ciclo text, p_link text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare v_neg uuid; v_ate date;
+declare n public.negocios; v_ate date;
 begin
-  select id into v_neg from public.negocios where asaas_assinatura = p_assinatura;
-  if v_neg is null then return null; end if;
-  -- conta a partir do que for maior: fim do teste grátis, validade atual ou vencimento da fatura
-  select (greatest(coalesce(pago_ate, current_date), p_vencimento, current_date,
-                   case when status = 'teste' then (teste_ate at time zone 'America/Sao_Paulo')::date else current_date end) +
-          case when ciclo = 'anual' then interval '1 year' else interval '1 month' end)::date
-    into v_ate from public.negocios where id = v_neg;
+  if p_plano not in ('essencial','profissional') or p_ciclo not in ('mensal','anual') then
+    raise exception 'PLANO_INVALIDO';
+  end if;
+  select * into n from public.negocios where id = p_negocio for update;   -- trava: avisos simultâneos entram em fila
+  if n.id is null then return jsonb_build_object('ok', false, 'motivo', 'negocio_nao_encontrado'); end if;
+  if exists (select 1 from public.faturas where pg_id = p_pg_id and status = 'PAGO') then
+    return jsonb_build_object('ok', true, 'repetido', true);
+  end if;
+  if p_valor < public.preco_plano(p_plano, p_ciclo) - 0.01 then
+    raise exception 'VALOR_ABAIXO: % < %', p_valor, public.preco_plano(p_plano, p_ciclo);
+  end if;
+  -- conta a partir do que for maior: fim do teste grátis, validade atual ou hoje
+  v_ate := (greatest(coalesce(n.pago_ate, current_date), current_date,
+                     case when n.status = 'teste' then (n.teste_ate at time zone 'America/Sao_Paulo')::date else current_date end)
+            + case when p_ciclo = 'anual' then interval '1 year' else interval '1 month' end)::date;
   update public.negocios
-     set status = 'ativo', bloqueado_em = null, pago_ate = v_ate
-   where id = v_neg;
-  insert into public.faturas (negocio_id, asaas_id, valor, vencimento, status, link, pago_em)
-  values (v_neg, p_asaas_id, p_valor, p_vencimento, 'PAGO', p_link, now())
-  on conflict (asaas_id) do update set status = 'PAGO', pago_em = now();
-  return v_neg;
+     set status = 'ativo', bloqueado_em = null, pago_ate = v_ate, plano = p_plano, ciclo = p_ciclo
+   where id = n.id;
+  delete from public.faturas where negocio_id = n.id and status = 'PENDENTE';
+  insert into public.faturas (negocio_id, pg_id, valor, vencimento, status, link, pago_em, plano, ciclo)
+  values (n.id, p_pg_id, p_valor, current_date, 'PAGO', p_link, now(), p_plano, p_ciclo)
+  on conflict (pg_id) do update set status = 'PAGO', pago_em = now();
+  return jsonb_build_object('ok', true, 'pago_ate', v_ate);
 end $$;
-revoke all on function public.registrar_pagamento(text,text,numeric,date,text) from public, anon, authenticated;
-grant execute on function public.registrar_pagamento(text,text,numeric,date,text) to service_role;
+revoke all on function public.registrar_pagamento_mp(uuid,text,numeric,text,text,text) from public, anon, authenticated;
+grant execute on function public.registrar_pagamento_mp(uuid,text,numeric,text,text,text) to service_role;
 
 -- Lembretes de WhatsApp que precisam sair agora (usado pelo servidor a cada hora)
 create or replace function public.lembretes_pendentes() returns table(
@@ -550,7 +569,7 @@ drop function if exists public.admin_listar();
 create or replace function public.admin_listar() returns table(
   id uuid, nome text, segmento text, slug text, email text, telefone text, plano text, ciclo text, status text,
   teste_ate timestamptz, pago_ate date, bloqueado_em timestamptz, criado_em timestamptz,
-  profissionais bigint, agendamentos_30d bigint, obs_admin text, asaas_assinatura text, liberado boolean)
+  profissionais bigint, agendamentos_30d bigint, obs_admin text, pg_assinatura text, liberado boolean)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.eh_admin() then raise exception 'Acesso negado'; end if;
@@ -559,7 +578,7 @@ begin
          n.teste_ate, n.pago_ate, n.bloqueado_em, n.criado_em,
          (select count(*) from public.profissionais p where p.negocio_id = n.id and p.ativo),
          (select count(*) from public.agendamentos a where a.negocio_id = n.id and a.criado_em > now() - interval '30 days'),
-         n.obs_admin, n.asaas_assinatura, public.liberado(n)
+         n.obs_admin, coalesce(n.pg_assinatura, n.pg_forma), public.liberado(n)
   from public.negocios n left join auth.users u on u.id = n.dono_id
   order by n.criado_em desc;
 end $$;

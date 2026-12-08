@@ -1,15 +1,17 @@
 // =====================================================================
 // MARCAÍ — servidor (Cloudflare Worker)
-//   /api/assinar          -> cria a assinatura no Asaas e devolve o link de pagamento
-//   /api/asaas/webhook    -> o Asaas avisa quando um pagamento entra (libera a conta)
+//   /api/assinar          -> gera o pagamento no Mercado Pago e devolve o link
+//   /api/cancelar         -> cancela a renovação automática no cartão
+//   /api/mp/webhook       -> o Mercado Pago avisa quando um pagamento entra (libera a conta)
 //   /api/whatsapp/teste   -> envia uma mensagem de teste pelo WhatsApp oficial
 //   a cada hora (cron)    -> envia lembretes de WhatsApp
 //   todo dia às 03h       -> rotina: bloqueia contas vencidas e apaga as bloqueadas há 30 dias
 //   todo o resto          -> arquivos do app (pasta public)
 //
 // Variáveis (Cloudflare > Worker > Settings > Variables and Secrets):
-//   SUPABASE_URL, SUPABASE_SERVICE_KEY (secret), ASAAS_API_KEY (secret),
-//   ASAAS_WEBHOOK_TOKEN (secret), ASAAS_AMBIENTE ("producao" ou "sandbox")
+//   SUPABASE_URL, SUPABASE_SERVICE_KEY (secret),
+//   MP_ACCESS_TOKEN (secret: Access Token do Mercado Pago; o de teste começa com TEST-),
+//   MP_WEBHOOK_SECRET (secret: "assinatura secreta" dos Webhooks no painel do Mercado Pago)
 // =====================================================================
 
 const PRECOS = {
@@ -64,25 +66,42 @@ async function negocioDoUsuario(env, user) {
   return lista?.[0] || null;
 }
 
-// ---------------------------------------------------------------- Asaas
-function asaasBase(env) {
-  return (env.ASAAS_AMBIENTE || 'producao') === 'sandbox' ? 'https://api-sandbox.asaas.com/v3' : 'https://api.asaas.com/v3';
-}
-async function asaas(env, caminho, metodo = 'GET', corpo) {
-  const r = await fetch(asaasBase(env) + caminho, {
-    method: metodo,
-    headers: { access_token: env.ASAAS_API_KEY, 'Content-Type': 'application/json', 'User-Agent': 'Marcai' },
-    body: corpo ? JSON.stringify(corpo) : undefined,
-  });
+// ---------------------------------------------------------------- Mercado Pago
+// Duas formas de pagar:
+//   'auto'   -> assinatura no cartão de crédito (preapproval): renova sozinha todo mês/ano
+//   'avulso' -> Checkout Pro (Pix, boleto ou cartão): paga um período por vez; no anual, cartão em até 12x
+// Todo aviso (webhook) é conferido buscando o pagamento direto na API do Mercado Pago com o seu token.
+const MP = 'https://api.mercadopago.com';
+
+async function mp(env, caminho, metodo = 'GET', corpo, idem) {
+  const headers = { Authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' };
+  if (idem) headers['X-Idempotency-Key'] = idem;
+  const r = await fetch(MP + caminho, { method: metodo, headers, body: corpo ? JSON.stringify(corpo) : undefined });
   const dados = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const msg = dados?.errors?.map((e) => e.description).join(' ') || `Asaas ${r.status}`;
+    const msg = dados?.message || dados?.cause?.[0]?.description || `Mercado Pago ${r.status}`;
     throw new Error(msg);
   }
   return dados;
 }
 
+const referencia = (negId, plano, ciclo) => `${negId}|${plano}|${ciclo}`;
+function lerReferencia(ref) {
+  const [negocio, plano, ciclo] = String(ref || '').split('|');
+  if (!/^[0-9a-f-]{36}$/i.test(negocio || '') || !PRECOS[plano] || !PRECOS[plano]?.[ciclo]) return null;
+  return { negocio, plano, ciclo };
+}
+
+async function salvarPendente(env, negId, id, valor, link, plano, ciclo) {
+  await sbRest(env, `faturas?negocio_id=eq.${negId}&status=eq.PENDENTE`, { method: 'DELETE' });
+  await sbRest(env, 'faturas', {
+    method: 'POST',
+    body: JSON.stringify({ negocio_id: negId, pg_id: 'link-' + id, valor, vencimento: hojeSP(), status: 'PENDENTE', link, plano, ciclo }),
+  });
+}
+
 async function assinar(request, env) {
+  if (!env.MP_ACCESS_TOKEN) return json({ erro: 'Pagamento ainda não configurado. Fale com o suporte.' }, 503);
   const user = await usuario(env, request);
   if (!user) return json({ erro: 'Faça login novamente.' }, 401);
   const neg = await negocioDoUsuario(env, user);
@@ -91,9 +110,11 @@ async function assinar(request, env) {
   const corpo = await request.json().catch(() => ({}));
   const plano = corpo.plano === 'profissional' ? 'profissional' : 'essencial';
   const ciclo = corpo.ciclo === 'anual' ? 'anual' : 'mensal';
-  const forma = ['PIX', 'BOLETO', 'CREDIT_CARD'].includes(corpo.forma) ? corpo.forma : 'UNDEFINED';
-  const doc = String(corpo.cpfCnpj || neg.cpf_cnpj || '').replace(/\D/g, '');
-  if (doc.length !== 11 && doc.length !== 14) return json({ erro: 'Informe um CPF ou CNPJ válido.' }, 400);
+  const forma = corpo.forma === 'auto' ? 'auto' : 'avulso';
+  const valor = PRECOS[plano][ciclo];
+  const origem = new URL(request.url).origin;
+  const titulo = `Marcaí — plano ${NOMES[plano]} (${ciclo})`;
+  const voltar = `${origem}/app.html#assinatura`;
 
   if (plano === 'essencial') {
     const ativos = await sbRest(env, `profissionais?negocio_id=eq.${neg.id}&ativo=eq.true&select=id`);
@@ -101,97 +122,127 @@ async function assinar(request, env) {
   }
 
   try {
-    // 1. cliente no Asaas
-    let clienteId = neg.asaas_cliente;
-    if (!clienteId) {
-      const cli = await asaas(env, '/customers', 'POST', {
-        name: neg.nome,
-        cpfCnpj: doc,
-        email: neg.email || user.email,
-        mobilePhone: (neg.telefone || '').replace(/\D/g, '') || undefined,
-        externalReference: neg.id,
-        notificationDisabled: false,
+    if (forma === 'avulso') {
+      const pref = await mp(env, '/checkout/preferences', 'POST', {
+        items: [{ id: `marcai-${plano}-${ciclo}`, title: titulo, quantity: 1, unit_price: valor, currency_id: 'BRL' }],
+        payer: { email: user.email },
+        external_reference: referencia(neg.id, plano, ciclo),
+        metadata: { negocio_id: neg.id, plano, ciclo },
+        notification_url: `${origem}/api/mp/webhook?source_news=webhooks`,
+        back_urls: { success: voltar, pending: voltar, failure: voltar },
+        auto_return: 'approved',
+        statement_descriptor: 'MARCAI',
+        payment_methods: { installments: ciclo === 'anual' ? 12 : 1 },
       });
-      clienteId = cli.id;
-    } else {
-      await asaas(env, `/customers/${clienteId}`, 'PUT', { cpfCnpj: doc }).catch(() => {});
+      await salvarPendente(env, neg.id, pref.id, valor, pref.init_point, plano, ciclo);
+      return json({ ok: true, url: pref.init_point });
     }
 
-    // 2. se já existe assinatura com outro plano/ciclo, encerra para criar a nova
-    let assinatura = neg.asaas_assinatura;
-    if (assinatura && (neg.plano !== plano || neg.ciclo !== ciclo)) {
-      await asaas(env, `/subscriptions/${assinatura}`, 'DELETE').catch(() => {});
-      assinatura = null;
+    // assinatura automática no cartão
+    const emailMP = String(corpo.emailMP || user.email).trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailMP)) return json({ erro: 'Informe o e-mail da sua conta Mercado Pago.' }, 400);
+    if (neg.pg_assinatura) {
+      const atual = await mp(env, `/preapproval/${neg.pg_assinatura}`).catch(() => null);
+      const mesmo = atual && atual.external_reference === referencia(neg.id, plano, ciclo);
+      if (mesmo && atual.status === 'pending' && atual.init_point) return json({ ok: true, url: atual.init_point });
+      if (mesmo && atual.status === 'authorized') return json({ erro: 'Você já tem essa assinatura ativa no cartão. Ela renova sozinha.' }, 400);
+      if (atual && ['pending', 'authorized', 'paused'].includes(atual.status)) {
+        await mp(env, `/preapproval/${neg.pg_assinatura}`, 'PUT', { status: 'cancelled' }).catch(() => {});
+      }
     }
-
-    // 3. cria a assinatura (a primeira cobrança vence hoje)
-    if (!assinatura) {
-      const sub = await asaas(env, '/subscriptions', 'POST', {
-        customer: clienteId,
-        billingType: forma,
-        value: PRECOS[plano][ciclo],
-        nextDueDate: hojeSP(),
-        cycle: ciclo === 'anual' ? 'YEARLY' : 'MONTHLY',
-        description: `Marcaí — plano ${NOMES[plano]} (${ciclo})`,
-        externalReference: neg.id,
-      });
-      assinatura = sub.id;
-    }
-
-    await sbRest(env, `negocios?id=eq.${neg.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ asaas_cliente: clienteId, asaas_assinatura: assinatura, plano, ciclo, cpf_cnpj: doc }),
+    const sub = await mp(env, '/preapproval', 'POST', {
+      reason: titulo,
+      external_reference: referencia(neg.id, plano, ciclo),
+      payer_email: emailMP,
+      auto_recurring: { frequency: ciclo === 'anual' ? 12 : 1, frequency_type: 'months', transaction_amount: valor, currency_id: 'BRL' },
+      back_url: voltar,
+      status: 'pending',
     });
-
-    // 4. link da cobrança em aberto
-    const pagamentos = await asaas(env, `/subscriptions/${assinatura}/payments?status=PENDING&limit=1`);
-    let p = pagamentos?.data?.[0];
-    if (!p) {
-      const todos = await asaas(env, `/subscriptions/${assinatura}/payments?limit=1`);
-      p = todos?.data?.[0];
-    }
-    if (p) {
-      await sbRest(env, 'faturas?on_conflict=asaas_id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify({ negocio_id: neg.id, asaas_id: p.id, valor: p.value, vencimento: p.dueDate, status: p.status, link: p.invoiceUrl }),
-      });
-    }
-    return json({ ok: true, url: p?.invoiceUrl || null });
+    await sbRest(env, `negocios?id=eq.${neg.id}`, { method: 'PATCH', body: JSON.stringify({ pg_assinatura: sub.id, pg_forma: 'auto' }) });
+    await salvarPendente(env, neg.id, sub.id, valor, sub.init_point, plano, ciclo);
+    return json({ ok: true, url: sub.init_point });
   } catch (e) {
-    return json({ erro: 'Não foi possível gerar a cobrança: ' + e.message }, 502);
+    return json({ erro: 'Não foi possível gerar o pagamento: ' + e.message }, 502);
   }
 }
 
-async function webhookAsaas(request, env) {
-  if (!env.ASAAS_WEBHOOK_TOKEN || request.headers.get('asaas-access-token') !== env.ASAAS_WEBHOOK_TOKEN) {
-    return json({ erro: 'não autorizado' }, 401);
-  }
-  const ev = await request.json().catch(() => null);
-  if (!ev) return json({ ok: true });
-  const pg = ev.payment;
+// Cancela a renovação automática no cartão (o acesso continua até o fim do período pago)
+async function cancelarRenovacao(request, env) {
+  const user = await usuario(env, request);
+  if (!user) return json({ erro: 'Faça login novamente.' }, 401);
+  const neg = await negocioDoUsuario(env, user);
+  if (!neg?.pg_assinatura) return json({ erro: 'Você não tem renovação automática ativa.' }, 400);
   try {
-    if (pg && ['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'].includes(ev.event) && pg.subscription) {
-      await sbRpc(env, 'registrar_pagamento', {
-        p_assinatura: pg.subscription, p_asaas_id: pg.id, p_valor: pg.value, p_vencimento: pg.dueDate, p_link: pg.invoiceUrl || null,
-      });
-    } else if (pg && pg.subscription && ['PAYMENT_CREATED', 'PAYMENT_UPDATED', 'PAYMENT_OVERDUE', 'PAYMENT_DELETED', 'PAYMENT_REFUNDED'].includes(ev.event)) {
-      const neg = (await sbRest(env, `negocios?asaas_assinatura=eq.${pg.subscription}&select=id`))?.[0];
-      if (neg) {
-        await sbRest(env, 'faturas?on_conflict=asaas_id', {
-          method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates' },
-          body: JSON.stringify({ negocio_id: neg.id, asaas_id: pg.id, valor: pg.value, vencimento: pg.dueDate, status: pg.status, link: pg.invoiceUrl }),
-        });
+    await mp(env, `/preapproval/${neg.pg_assinatura}`, 'PUT', { status: 'cancelled' });
+    await sbRest(env, `negocios?id=eq.${neg.id}`, {
+      method: 'PATCH', body: JSON.stringify({ pg_forma: null, ...(neg.status === 'ativo' ? { status: 'cancelado' } : {}) }),
+    });
+    return json({ ok: true });
+  } catch (e) {
+    return json({ erro: e.message }, 502);
+  }
+}
+
+// Confere a assinatura x-signature do aviso (quando MP_WEBHOOK_SECRET estiver configurado)
+async function assinaturaValida(request, env, dataId) {
+  if (!env.MP_WEBHOOK_SECRET) return true;
+  const sig = request.headers.get('x-signature') || '';
+  const reqId = request.headers.get('x-request-id') || '';
+  const partes = Object.fromEntries(sig.split(',').map((p) => p.trim().split('=')).filter((p) => p.length === 2));
+  if (!partes.ts || !partes.v1) return false;
+  let manifesto = '';
+  if (dataId) manifesto += `id:${/^[a-z0-9]+$/i.test(dataId) ? dataId.toLowerCase() : dataId};`;
+  if (reqId) manifesto += `request-id:${reqId};`;
+  manifesto += `ts:${partes.ts};`;
+  const chave = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.MP_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', chave, new TextEncoder().encode(manifesto)));
+  const hex = [...mac].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex === partes.v1;
+}
+
+async function registrar(env, ref, pgId, valor) {
+  const r = lerReferencia(ref);
+  if (!r) { console.log('pagamento sem referência do Marcaí', pgId, ref); return; }
+  await sbRpc(env, 'registrar_pagamento_mp', {
+    p_negocio: r.negocio, p_pg_id: String(pgId), p_valor: valor, p_plano: r.plano, p_ciclo: r.ciclo, p_link: null,
+  });
+}
+
+async function webhookMP(request, env) {
+  const url = new URL(request.url);
+  const corpo = await request.json().catch(() => ({}));
+  const tipo = url.searchParams.get('type') || url.searchParams.get('topic') || corpo.type || corpo.topic || '';
+  const id = String(url.searchParams.get('data.id') || url.searchParams.get('id') || corpo?.data?.id || '');
+  if (!id) return json({ ok: true });
+  if (!(await assinaturaValida(request, env, url.searchParams.get('data.id') || id))) return json({ erro: 'assinatura inválida' }, 401);
+
+  try {
+    if (tipo === 'payment') {
+      const p = await mp(env, `/v1/payments/${id}`);
+      if (p.status !== 'approved') return json({ ok: true });
+      let ref = p.external_reference || p.metadata?.external_reference;
+      const subId = p.metadata?.preapproval_id || p.point_of_interaction?.transaction_data?.subscription_id;
+      if (!lerReferencia(ref) && subId) ref = (await mp(env, `/preapproval/${subId}`)).external_reference;
+      await registrar(env, ref, p.id, p.transaction_amount);
+    } else if (tipo === 'subscription_authorized_payment') {
+      const ap = await mp(env, `/authorized_payments/${id}`);
+      if (ap.payment?.status !== 'approved' || !ap.payment?.id) return json({ ok: true });
+      const pre = await mp(env, `/preapproval/${ap.preapproval_id}`);
+      await registrar(env, pre.external_reference, ap.payment.id, ap.transaction_amount);
+    } else if (tipo === 'subscription_preapproval') {
+      const pre = await mp(env, `/preapproval/${id}`);
+      const r = lerReferencia(pre.external_reference);
+      if (!r) return json({ ok: true });
+      if (pre.status === 'authorized') {
+        await sbRest(env, `negocios?id=eq.${r.negocio}`, { method: 'PATCH', body: JSON.stringify({ pg_assinatura: pre.id, pg_forma: 'auto' }) });
+      } else if (pre.status === 'cancelled') {
+        await sbRest(env, `negocios?id=eq.${r.negocio}&pg_assinatura=eq.${pre.id}`, { method: 'PATCH', body: JSON.stringify({ pg_forma: null }) });
+        await sbRest(env, `negocios?id=eq.${r.negocio}&pg_assinatura=eq.${pre.id}&status=eq.ativo`, { method: 'PATCH', body: JSON.stringify({ status: 'cancelado' }) });
       }
-    } else if (['SUBSCRIPTION_DELETED', 'SUBSCRIPTION_INACTIVATED'].includes(ev.event) && ev.subscription?.id) {
-      await sbRest(env, `negocios?asaas_assinatura=eq.${ev.subscription.id}&status=in.(ativo,atrasado)`, {
-        method: 'PATCH', body: JSON.stringify({ status: 'cancelado' }),
-      });
     }
   } catch (e) {
-    console.log('webhook erro', e.message);
-    return json({ erro: e.message }, 500); // o Asaas tenta de novo
+    console.log('webhook MP erro', tipo, id, e.message);
+    return json({ erro: e.message }, 500); // o Mercado Pago tenta de novo
   }
   return json({ ok: true });
 }
@@ -272,12 +323,13 @@ export default {
     const p = url.pathname.replace(/\/+$/, '');
     try {
       if (p === '/api/assinar' && request.method === 'POST') return await assinar(request, env);
-      if (p === '/api/asaas/webhook') {
-        if (request.method === 'POST') return await webhookAsaas(request, env);
+      if (p === '/api/cancelar' && request.method === 'POST') return await cancelarRenovacao(request, env);
+      if (p === '/api/mp/webhook') {
+        if (request.method === 'POST') return await webhookMP(request, env);
         return json({ ok: true, info: 'Webhook do Marcaí ativo' });
       }
       if (p === '/api/whatsapp/teste' && request.method === 'POST') return await testeWhatsapp(request, env);
-      if (p === '/api/status') return json({ ok: true, ambiente: env.ASAAS_AMBIENTE || 'producao', supabase: !!env.SUPABASE_URL });
+      if (p === '/api/status') return json({ ok: true, pagamento: env.MP_ACCESS_TOKEN ? (env.MP_ACCESS_TOKEN.startsWith('TEST-') ? 'mercadopago-teste' : 'mercadopago') : 'nao-configurado', supabase: !!env.SUPABASE_URL });
       if (p.startsWith('/api/')) return json({ erro: 'Rota não encontrada' }, 404);
     } catch (e) {
       return json({ erro: e.message }, 500);

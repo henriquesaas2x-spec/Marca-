@@ -1,5 +1,5 @@
-// Assinatura (planos, pagamento pelo Asaas, faturas) e Configurações do negócio.
-import { sb, $, $$, esc, moeda, dataBR, toast, confirmar, SEGMENTOS, CORES, erroAmigavel, telBR } from './core.js';
+// Assinatura (planos, pagamento pelo Mercado Pago, faturas) e Configurações do negócio.
+import { sb, $, $$, esc, moeda, dataBR, toast, confirmar, SEGMENTOS, CORES, erroAmigavel, telBR, pixel } from './core.js';
 import { S, podeEditar, carregarNegocio, linkAgendamento, tela, fidCfg, cartaoHTML } from './estado.js';
 import { baixarCSV } from './cadastros.js';
 
@@ -11,10 +11,11 @@ const STATUS_TXT = { teste: 'Teste grátis', ativo: 'Ativa', atrasado: 'Pagament
 
 export async function telaAssinatura() {
   const n = S.neg;
-  let ciclo = n.ciclo || 'mensal';
+  let ciclo = n.status === 'teste' ? (localStorage.getItem('marcai_ciclo') || n.ciclo || 'mensal') : (n.ciclo || 'mensal');
   let plano = n.plano || 'essencial';
   const { data: faturas } = await sb.from('faturas').select('*').order('criado_em', { ascending: false }).limit(24);
-  const aberta = (faturas || []).find((f) => ['PENDING', 'OVERDUE'].includes(f.status) && f.link);
+  const aberta = (faturas || []).find((f) => f.status === 'PENDENTE' && f.link);
+  const renovaAuto = n.pg_forma === 'auto' && n.pg_assinatura;
   const validade = n.status === 'teste' ? `Teste grátis até ${dataBR(n.teste_ate)}` : n.pago_ate ? `Pago até ${dataBR(n.pago_ate)}` : '';
 
   tela().innerHTML = `
@@ -22,27 +23,32 @@ export async function telaAssinatura() {
     <div class="card"><div class="topo" style="margin:0"><div>
       <span class="suave peq">Situação</span><h2 style="margin:2px 0">${STATUS_TXT[n.status] || n.status} · Plano ${PLANOS[n.plano].nome} ${n.ciclo === 'anual' ? '(anual)' : '(mensal)'}</h2>
       <span class="suave">${esc(validade)}</span></div>
-      ${aberta ? `<a class="btn acento" href="${esc(aberta.link)}" target="_blank">Pagar fatura em aberto (${moeda(aberta.valor)})</a>` : ''}</div></div>
+      ${aberta ? `<a class="btn acento" href="${esc(aberta.link)}" target="_blank">Concluir pagamento (${moeda(aberta.valor)})</a>` : ''}</div>
+      ${renovaAuto ? `<p class="peq mt">💳 Renovação automática no cartão ligada. <button class="btn contorno peq" id="cancelar-auto">Cancelar renovação</button></p>` : ''}</div>
 
-    <div class="secao"><h2>${n.asaas_assinatura ? 'Mudar de plano' : 'Escolha seu plano'}</h2>
+    <div class="secao"><h2>${n.status === 'teste' ? 'Escolha seu plano' : 'Renovar ou mudar de plano'}</h2>
       <div class="ciclos"><button data-c="mensal">Mensal</button><button data-c="anual">Anual <span class="eco">2 meses grátis</span></button></div>
       <div class="planos" id="planos"></div>
       <div class="card mt" style="max-width:560px">
-        <label for="doc">CPF ou CNPJ (para a nota e a cobrança)</label>
-        <input id="doc" inputmode="numeric" value="${esc(n.cpf_cnpj || '')}" placeholder="Somente números">
         <label>Como prefere pagar?</label>
-        <select id="forma"><option value="UNDEFINED">Escolher na hora (Pix, boleto ou cartão)</option><option value="PIX">Pix</option><option value="CREDIT_CARD">Cartão de crédito</option><option value="BOLETO">Boleto</option></select>
+        <label class="opcao-pg"><input type="radio" name="forma" value="avulso" checked>
+          <span><b>Pix, boleto ou cartão</b><small id="txt-avulso"></small></span></label>
+        <label class="opcao-pg"><input type="radio" name="forma" value="auto">
+          <span><b>Cartão com renovação automática</b><small>Cobra sozinho todo período no cartão. Cancele quando quiser.</small></span></label>
+        <div id="box-email" class="oculto"><label for="email-mp">E-mail da sua conta Mercado Pago</label>
+          <input id="email-mp" type="email" value="${esc(S.user?.email || n.email || '')}">
+          <p class="ajuda">Use o mesmo e-mail com que você vai entrar no Mercado Pago para pagar.</p></div>
         <button class="btn bloco mt" id="assinar"></button>
-        <p class="peq suave mt">Pagamento processado com segurança pelo Asaas. A liberação é automática assim que o pagamento é confirmado (Pix: na hora; boleto: até 2 dias úteis).
-        ${n.status === 'teste' ? 'Os dias que restam do seu teste grátis são somados ao período pago.' : ''}</p>
+        <p class="peq suave mt">Pagamento processado com segurança pelo Mercado Pago. A liberação é automática assim que o pagamento é aprovado (Pix e cartão: na hora; boleto: até 2 dias úteis).
+        ${n.status === 'teste' ? 'Os dias que restam do seu teste grátis são somados ao período pago.' : 'Se ainda tiver dias pagos, o novo período é somado a eles.'}</p>
       </div></div>
 
     <div class="card secao"><h2>Histórico de faturas</h2><div class="rolagem"><table class="tab"><thead><tr><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr></thead>
       <tbody>${(faturas || []).map((f) => `<tr><td>${f.vencimento ? dataBR(f.vencimento) : '—'}</td><td>${moeda(f.valor)}</td>
-        <td>${f.status === 'PAGO' || ['RECEIVED', 'CONFIRMED'].includes(f.status) ? '<span class="tag pago">Pago</span>' : f.status === 'OVERDUE' ? '<span class="tag cancelado">Vencida</span>' : '<span class="tag">' + esc(f.status || '') + '</span>'}</td>
+        <td>${f.status === 'PAGO' ? '<span class="tag pago">Pago</span>' : f.status === 'PENDENTE' ? '<span class="tag">Aguardando pagamento</span>' : '<span class="tag">' + esc(f.status || '') + '</span>'}</td>
         <td>${f.link ? `<a href="${esc(f.link)}" target="_blank">Ver</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="vazio">Nenhuma fatura ainda.</td></tr>'}</tbody></table></div></div>
     <p class="peq suave mt">Se a assinatura vencer, você tem 3 dias de tolerância. Depois a conta é bloqueada e, após 30 dias bloqueada, os dados são apagados.
-      Para cancelar, fale com o suporte. Antes de sair, use "Exportar meus dados" em Configurações.</p>`;
+      Sem fidelidade: no Pix/boleto, basta não renovar; no cartão automático, use "Cancelar renovação". Antes de sair, use "Exportar meus dados" em Configurações.</p>`;
 
   const desenhar = () => {
     $$('.ciclos button').forEach((b) => b.classList.toggle('ativa', b.dataset.c === ciclo));
@@ -55,30 +61,35 @@ export async function telaAssinatura() {
     }).join('');
     $$('.plano').forEach((el) => (el.onclick = () => { plano = el.dataset.p; desenhar(); }));
     const preco = PLANOS[plano][ciclo];
-    $('#assinar').textContent = `Assinar ${PLANOS[plano].nome} ${ciclo} — ${moeda(preco)}`;
+    const forma = $('input[name=forma]:checked').value;
+    $('#txt-avulso').textContent = ciclo === 'anual' ? 'Paga uma vez e usa 12 meses. No cartão, em até 12x.' : 'Paga um mês por vez. O app avisa quando estiver perto de vencer.';
+    $('#box-email').classList.toggle('oculto', forma !== 'auto');
+    $('#assinar').textContent = `${forma === 'auto' ? 'Assinar' : 'Pagar'} ${PLANOS[plano].nome} ${ciclo} — ${moeda(preco)}`;
   };
+  $$('input[name=forma]').forEach((r) => (r.onchange = desenhar));
   $$('.ciclos button').forEach((b) => (b.onclick = () => { ciclo = b.dataset.c; desenhar(); }));
   desenhar();
 
   $('#assinar').onclick = async () => {
-    const doc = $('#doc').value.replace(/\D/g, '');
-    if (doc.length !== 11 && doc.length !== 14) return toast('Informe um CPF (11 números) ou CNPJ (14 números).', 'erro');
-    if (n.asaas_assinatura && plano === n.plano && ciclo === n.ciclo && aberta) { window.open(aberta.link, '_blank'); return; }
-    if (n.asaas_assinatura && (plano !== n.plano || ciclo !== n.ciclo) &&
-      !(await confirmar(`Trocar para o plano ${PLANOS[plano].nome} ${ciclo}? Uma nova cobrança de ${moeda(PLANOS[plano][ciclo])} será gerada.`))) return;
-    const b = $('#assinar'); b.disabled = true; b.textContent = 'Gerando cobrança…';
+    const forma = $('input[name=forma]:checked').value;
+    const emailMP = $('#email-mp').value.trim();
+    if (forma === 'auto' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailMP)) return toast('Informe o e-mail da sua conta Mercado Pago.', 'erro');
+    if (renovaAuto && forma === 'auto' && (plano !== n.plano || ciclo !== n.ciclo) &&
+      !(await confirmar(`Trocar a renovação automática para ${PLANOS[plano].nome} ${ciclo} (${moeda(PLANOS[plano][ciclo])})? A atual será cancelada.`))) return;
+    const b = $('#assinar'); b.disabled = true; b.textContent = 'Abrindo o Mercado Pago…';
+    pixel('InitiateCheckout', { value: PLANOS[plano][ciclo], currency: 'BRL', content_name: `Marcaí ${plano} ${ciclo}` });
     const janela = window.open('', '_blank');
     try {
       const { data: { session } } = await sb.auth.getSession();
       const r = await fetch('/api/assinar', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ plano, ciclo, cpfCnpj: doc, forma: $('#forma').value }),
+        body: JSON.stringify({ plano, ciclo, forma, emailMP }),
       });
       const j = await r.json();
       if (!j.ok) throw new Error(j.erro || 'Erro ao gerar a cobrança');
       if (j.url) { if (janela) janela.location = j.url; else location.href = j.url; }
       else janela?.close();
-      toast('Cobrança gerada! Assim que o pagamento for confirmado, sua conta é liberada automaticamente.');
+      toast('Pagamento aberto no Mercado Pago. Assim que for aprovado, sua conta é liberada sozinha.');
       await carregarNegocio();
       setTimeout(telaAssinatura, 800);
     } catch (e) {
@@ -87,6 +98,17 @@ export async function telaAssinatura() {
       b.disabled = false; desenhar();
     }
   };
+
+  $('#cancelar-auto')?.addEventListener('click', async () => {
+    if (!(await confirmar(`Cancelar a renovação automática? Você continua usando até ${n.pago_ate ? dataBR(n.pago_ate) : 'o fim do período pago'}.`, 'Cancelar renovação'))) return;
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      const r = await fetch('/api/cancelar', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.erro || 'Não foi possível cancelar');
+      toast('Renovação automática cancelada.'); await carregarNegocio(); telaAssinatura();
+    } catch (e) { toast(erroAmigavel(e), 'erro'); }
+  });
 }
 
 // ------------------------------------------------------------------ CONFIGURAÇÕES

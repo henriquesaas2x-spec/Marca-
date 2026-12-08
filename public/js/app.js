@@ -82,6 +82,10 @@ function faixa() {
   } else if (n.status === 'atrasado') {
     h = `<div class="faixa atraso"><span>⚠️ Sua mensalidade venceu em ${dataBR(n.pago_ate)}. Pague para evitar o bloqueio.</span>
       <a class="btn peq" href="#assinatura">Pagar agora</a></div>`;
+  } else if (['ativo', 'cancelado'].includes(n.status) && n.pago_ate && n.pg_forma !== 'auto') {
+    const dias = Math.ceil((new Date(n.pago_ate + 'T23:59:59') - Date.now()) / 864e5);
+    if (dias <= 5) h = `<div class="faixa teste"><span>📅 Sua assinatura vence ${dias <= 0 ? 'hoje' : `em <b>${dias} dia${dias > 1 ? 's' : ''}</b>`} (${dataBR(n.pago_ate)}). Renove para não perder o acesso.</span>
+      <a class="btn peq acento" href="#assinatura">Renovar</a></div>`;
   }
   $('#faixa').innerHTML = h;
 }

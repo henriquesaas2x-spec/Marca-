@@ -301,3 +301,10 @@ table.tab { width: 100%; border-collapse: collapse; font-size: 14px; }
 .logo-edit { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
 .logo-prev { width: 72px; height: 72px; border-radius: 16px; border: 2px dashed #cfdcd8; display: grid; place-items: center; overflow: hidden; color: #8a9a9e; font-size: 12px; text-align: center; background: #fff; flex: 0 0 72px; }
 .logo-prev img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Forma de pagamento */
+.opcao-pg { display: flex; gap: 12px; align-items: flex-start; border: 2px solid var(--borda, #e2ebe8); border-radius: 12px; padding: 12px 14px; margin: 8px 0; cursor: pointer; font-weight: 400; }
+.opcao-pg:has(input:checked) { border-color: var(--teal, #0f9d8a); background: #f2fbf9; }
+.opcao-pg input { margin-top: 4px; width: auto; }
+.opcao-pg span { display: flex; flex-direction: column; }
+.opcao-pg small { color: #5b6b70; font-size: 13px; margin-top: 2px; }

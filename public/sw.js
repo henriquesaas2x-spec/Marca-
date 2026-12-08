@@ -1,5 +1,5 @@
 // Service worker do Marcaí: guarda a "casca" do app para abrir rápido e permitir instalar.
-const VERSAO = 'marcai-v2';
+const VERSAO = 'marcai-v3';
 const ARQUIVOS = ['/app.html', '/index.html', '/css/style.css', '/js/config.js', '/js/core.js', '/js/estado.js', '/js/app.js',
   '/js/agenda.js', '/js/cadastros.js', '/js/financeiro.js', '/js/whatsapp.js', '/js/conta.js', '/js/login.js',
   '/icons/icon-192.png', '/icons/icon.svg', '/manifest.webmanifest'];
